@@ -1,0 +1,421 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cetak Price Tag dari Excel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Library untuk membaca file Excel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .loader {
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #3498db;
+            border-radius: 50%;
+            width: 16px;
+            height: 16px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Style untuk menyembunyikan input file default */
+        input[type="file"] {
+            display: none;
+        }
+        .autocomplete-item {
+            padding: 8px 12px;
+            cursor: pointer;
+        }
+        .autocomplete-item:hover {
+            background-color: #f3f4f6;
+        }
+
+        /* --- Gaya untuk hasil cetak --- */
+        @media print {
+            html, body {
+                width: 58mm;
+                margin: 0;
+                padding: 0;
+                background: white;
+            }
+            body * { visibility: hidden; }
+            #printable-area, #printable-area * { visibility: visible; }
+            
+            #printable-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                color: black;
+            }
+            .print-tag {
+                width: 100%;
+                padding: 1mm;
+                box-sizing: border-box;
+                font-family: 'Courier New', Courier, monospace;
+                page-break-after: always;
+            }
+            .print-tag p {
+                margin: 0;
+                text-align: center;
+            }
+            .print-shop-name {
+                font-size: 14pt;
+                font-weight: bold;
+                background-color: black;
+                color: white;
+                padding: 2mm 0;
+                margin-bottom: 5px;
+            }
+            .print-name {
+                font-size: 12pt;
+                font-weight: bold;
+                text-transform: uppercase;
+                word-wrap: break-word;
+                margin-top: 5px;
+            }
+            .print-price {
+                font-family: Arial, sans-serif;
+                font-size: 24pt;
+                font-weight: bold;
+                margin-top: 5px;
+            }
+            .print-barcode {
+                 font-size: 9pt;
+                 margin-top: 5px;
+            }
+            .print-date {
+                font-size: 8pt;
+                margin-top: 8px;
+                border-top: 1px dashed #333;
+                padding-top: 5px;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center p-4">
+
+    <div class="w-full max-w-lg bg-white rounded-xl shadow-lg p-6 space-y-6">
+        
+        <!-- SETUP -->
+        <div id="setup-section" class="border border-gray-200 p-4 rounded-lg">
+            <div class="mb-3">
+                <label for="shop-name-input" class="text-sm font-medium text-gray-700">Nama Toko Anda:</label>
+                <input type="text" id="shop-name-input" placeholder="Contoh: TOKO BERKAH" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500">
+            </div>
+            <div id="upload-section">
+                <label for="excel-file-input" class="text-sm font-medium text-gray-700">File Data Produk (.xlsx, .xls, .csv):</label>
+                <p class="text-xs text-gray-500 mb-1">Pastikan file Anda memiliki kolom: <strong>Kode Barang</strong>, <strong>Nama Barang</strong>, <strong>H. Jual</strong>.</p>
+                <input type="file" id="excel-file-input" accept=".xlsx, .xls, .csv">
+                <button id="upload-btn" class="mt-2 w-full bg-indigo-600 text-white font-semibold py-2 px-4 rounded-md hover:bg-indigo-700 flex items-center justify-center gap-2 transition duration-150">
+                    <span id="upload-btn-text">Pilih & Muat File Excel</span>
+                    <div id="loader" class="loader hidden"></div>
+                </button>
+            </div>
+            <div id="loading-status" class="text-center text-sm text-gray-500 mt-2"></div>
+            <button id="clear-data-btn" class="hidden mt-2 w-full bg-red-600 text-white font-semibold py-2 px-4 rounded-md hover:bg-red-700 transition duration-150">Hapus Data & Ganti File</button>
+        </div>
+
+        <!-- CARI PRODUK -->
+        <div id="search-section" class="border border-gray-200 p-4 rounded-lg hidden">
+            <div>
+                 <h3 class="font-medium mb-2">Cari Berdasarkan Barcode atau Nama Produk</h3>
+                 <div class="relative">
+                    <input type="text" id="search-input" placeholder="Ketik barcode atau nama produk" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500" autocomplete="off">
+                    <div id="autocomplete-results" class="absolute z-10 w-full bg-white border border-gray-300 rounded-md mt-1 max-h-60 overflow-y-auto hidden"></div>
+                 </div>
+                 <button id="search-btn" class="mt-2 w-full bg-blue-600 text-white font-semibold py-2 px-4 rounded-md hover:bg-blue-700 transition duration-150">Cari Produk</button>
+            </div>
+        </div>
+        
+        <!-- HASIL & CETAK -->
+        <div id="result-container" class="border border-gray-200 p-4 rounded-lg hidden">
+            <div class="p-4 bg-gray-50 rounded-lg">
+                <p class="text-sm text-gray-600">Barcode: <span id="found-barcode" class="font-mono"></span></p>
+                <p class="text-xl font-bold" id="product-name"></p>
+                <p class="text-2xl font-bold text-indigo-600" id="product-price"></p>
+                
+                <div class="mt-4">
+                    <label for="quantity-input" class="block text-sm font-medium text-gray-700">Jumlah Cetak:</label>
+                    <input type="number" id="quantity-input" value="1" min="1" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+
+                <div class="flex gap-2 mt-4">
+                    <button id="research-btn" class="w-full bg-gray-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-gray-600 transition">Cari Lagi</button>
+                    <button id="print-btn" class="w-full bg-red-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-red-600 flex items-center justify-center gap-2 transition">
+                        <span>🖨️</span> Cetak
+                    </button>
+                </div>
+                <p class="text-xs text-center text-gray-500 mt-2">
+                    Saat mencetak, pastikan memilih printer Anda dan atur Ukuran Kertas ke <strong>58mm</strong> atau <strong>Roll Paper</strong>.
+                </p>
+            </div>
+        </div>
+        <div id="error-message" class="text-center text-red-600 font-semibold"></div>
+    </div>
+
+    <!-- Area yang akan di-print (tersembunyi di layar) -->
+    <div id="printable-area" aria-hidden="true"></div>
+
+    <script>
+        // --- Referensi Elemen DOM ---
+        const shopNameInput = document.getElementById('shop-name-input');
+        const excelFileInput = document.getElementById('excel-file-input');
+        const uploadBtn = document.getElementById('upload-btn');
+        const uploadSection = document.getElementById('upload-section');
+        const uploadBtnText = document.getElementById('upload-btn-text');
+        const loader = document.getElementById('loader');
+        const loadingStatus = document.getElementById('loading-status');
+        const clearDataBtn = document.getElementById('clear-data-btn');
+        const searchSection = document.getElementById('search-section');
+        const searchInput = document.getElementById('search-input');
+        const autocompleteResults = document.getElementById('autocomplete-results');
+        const searchBtn = document.getElementById('search-btn');
+        const resultContainer = document.getElementById('result-container');
+        const researchBtn = document.getElementById('research-btn');
+        const errorMessage = document.getElementById('error-message');
+        const printBtn = document.getElementById('print-btn');
+        const quantityInput = document.getElementById('quantity-input');
+
+        // --- Variabel Global ---
+        let productData = [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedShopName = localStorage.getItem('shopName');
+            const savedData = localStorage.getItem('productData');
+
+            if (savedShopName) shopNameInput.value = savedShopName;
+
+            if (savedData) {
+                try {
+                    productData = JSON.parse(savedData);
+                    if (productData.length > 0) {
+                        loadingStatus.textContent = `${productData.length} produk dimuat dari penyimpanan lokal.`;
+                        loadingStatus.className = 'text-center text-sm text-green-600 mt-2';
+                        searchSection.classList.remove('hidden');
+                        uploadSection.classList.add('hidden');
+                        clearDataBtn.classList.remove('hidden');
+                    }
+                } catch (e) {
+                    console.error("Gagal memuat data dari localStorage:", e);
+                    localStorage.removeItem('productData'); // Hapus data yang rusak
+                }
+            }
+        });
+
+        function clearStoredData() {
+            localStorage.removeItem('productData');
+            localStorage.removeItem('shopName');
+            productData = [];
+            
+            shopNameInput.value = '';
+            loadingStatus.textContent = 'Data telah dihapus.';
+            loadingStatus.className = 'text-center text-sm text-gray-500 mt-2';
+            
+            searchSection.classList.add('hidden');
+            resultContainer.classList.add('hidden');
+            clearDataBtn.classList.add('hidden');
+            uploadSection.classList.remove('hidden');
+            errorMessage.textContent = '';
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const shopName = shopNameInput.value.trim();
+            localStorage.setItem('shopName', shopName);
+
+            loader.classList.remove('hidden');
+            uploadBtnText.textContent = 'Memproses...';
+            uploadBtn.disabled = true;
+            loadingStatus.textContent = 'Sedang membaca file...';
+            errorMessage.textContent = '';
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet);
+
+                    if (jsonData.length > 0) {
+                        const headers = Object.keys(jsonData[0]);
+                        const requiredHeaders = ['Kode Barang', 'Nama Barang', 'H. Jual'];
+                        for (const rh of requiredHeaders) {
+                            if (!headers.includes(rh)) {
+                                throw new Error(`Header kolom tidak sesuai. Kolom '${rh}' tidak ditemukan.`);
+                            }
+                        }
+                    } else {
+                         throw new Error("File Excel kosong atau tidak ada data.");
+                    }
+
+                    productData = jsonData.map(row => ({
+                        Barcode: String(row['Kode Barang']).trim(),
+                        NamaProduk: String(row['Nama Barang']).trim(),
+                        Harga: row['H. Jual']
+                    }));
+                    
+                    localStorage.setItem('productData', JSON.stringify(productData));
+
+                    loadingStatus.textContent = `Berhasil memuat dan menyimpan ${productData.length} produk.`;
+                    loadingStatus.className = 'text-center text-sm text-green-600 mt-2';
+                    searchSection.classList.remove('hidden');
+                    uploadSection.classList.add('hidden');
+                    clearDataBtn.classList.remove('hidden');
+                    resultContainer.classList.add('hidden');
+                    searchInput.focus();
+
+                } catch (error) {
+                    console.error('Error memproses file:', error);
+                    loadingStatus.textContent = `Gagal: ${error.message}`;
+                    loadingStatus.className = 'text-center text-sm text-red-500 mt-2';
+                    searchSection.classList.add('hidden');
+                } finally {
+                    loader.classList.add('hidden');
+                    uploadBtnText.textContent = 'Pilih & Muat File Excel';
+                    uploadBtn.disabled = false;
+                    excelFileInput.value = '';
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        
+        function displayProductDetails(product) {
+            if (!product) return;
+
+            const formattedPrice = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(parseFloat(product.Harga));
+            const today = new Date();
+            const options = { year: 'numeric', month: 'long', day: 'numeric' };
+            const formattedDate = today.toLocaleDateString('id-ID', options);
+            const shopName = localStorage.getItem('shopName') || '';
+            const shopNameHtml = shopName ? `<p class="print-shop-name">${shopName}</p>` : '';
+
+            const singleTagHtml = `
+                <div class="print-tag">
+                    ${shopNameHtml}
+                    <p class="print-name">${product.NamaProduk}</p>
+                    <p class="print-price">${formattedPrice}</p>
+                    <p class="print-barcode">${product.Barcode}</p>
+                    <p class="print-date">Dicetak: ${formattedDate}</p>
+                </div>
+            `;
+            document.getElementById('printable-area').innerHTML = singleTagHtml;
+
+            document.getElementById('found-barcode').textContent = product.Barcode;
+            document.getElementById('product-name').textContent = product.NamaProduk;
+            document.getElementById('product-price').textContent = formattedPrice;
+
+            resultContainer.classList.remove('hidden');
+            errorMessage.textContent = '';
+            searchSection.classList.add('hidden');
+            autocompleteResults.classList.add('hidden');
+            searchInput.value = '';
+        }
+
+        function searchProduct() {
+            const query = searchInput.value.trim();
+            if (!query) {
+                errorMessage.textContent = 'Kolom pencarian tidak boleh kosong.';
+                return;
+            }
+
+            let product = productData.find(p => p.Barcode.toLowerCase() === query.toLowerCase());
+            
+            if (product) {
+                displayProductDetails(product);
+            } else {
+                resultContainer.classList.add('hidden');
+                errorMessage.textContent = `Produk dengan barcode "${query}" tidak ditemukan.`;
+            }
+        }
+
+        function handleSearchInput() {
+            const query = searchInput.value.trim().toLowerCase();
+            autocompleteResults.innerHTML = '';
+
+            if (query.length < 2) {
+                autocompleteResults.classList.add('hidden');
+                return;
+            }
+
+            const filteredProducts = productData.filter(p => 
+                p.NamaProduk.toLowerCase().includes(query)
+            ).slice(0, 10); // Batasi hasil hingga 10
+
+            if (filteredProducts.length > 0) {
+                filteredProducts.forEach(product => {
+                    const item = document.createElement('div');
+                    item.className = 'autocomplete-item';
+                    item.textContent = `${product.NamaProduk} (${product.Barcode})`;
+                    item.addEventListener('click', () => {
+                        displayProductDetails(product);
+                    });
+                    autocompleteResults.appendChild(item);
+                });
+                autocompleteResults.classList.remove('hidden');
+            } else {
+                autocompleteResults.classList.add('hidden');
+            }
+        }
+
+        function resetSearch() {
+            resultContainer.classList.add('hidden');
+            searchSection.classList.remove('hidden');
+            errorMessage.textContent = '';
+            searchInput.value = '';
+            quantityInput.value = 1;
+            searchInput.focus();
+        }
+
+        function printPriceTag() {
+            const quantity = parseInt(quantityInput.value, 10) || 1;
+            const printableArea = document.getElementById('printable-area');
+            const singleTagHtml = printableArea.innerHTML;
+
+            if (quantity > 1) {
+                printableArea.innerHTML = singleTagHtml.repeat(quantity);
+            }
+
+            window.onafterprint = () => {
+                printableArea.innerHTML = singleTagHtml;
+                window.onafterprint = null; 
+            };
+            window.print();
+        }
+
+        // --- Event Listeners ---
+        uploadBtn.addEventListener('click', () => excelFileInput.click());
+        excelFileInput.addEventListener('change', handleFileUpload);
+        clearDataBtn.addEventListener('click', clearStoredData);
+        
+        searchBtn.addEventListener('click', searchProduct);
+        searchInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') searchProduct(); });
+        searchInput.addEventListener('input', handleSearchInput);
+
+        printBtn.addEventListener('click', printPriceTag);
+        researchBtn.addEventListener('click', resetSearch);
+        
+        // Sembunyikan autocomplete jika klik di luar
+        document.addEventListener('click', (e) => {
+            if (!searchSection.contains(e.target)) {
+                autocompleteResults.classList.add('hidden');
+            }
+        });
+
+    </script>
+
+</body>
+</html>
+
